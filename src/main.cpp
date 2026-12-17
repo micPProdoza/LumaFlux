@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <FastLED.h>
+#include <atomic>
 
 #include "microphoneController.h"
 #include "waveRenderer.h"
@@ -19,8 +20,16 @@ LightingController lighting(renderer, stripCount);
 MicrophoneController microphone;
 
 bool microphoneReady = false;
-uint32_t amplitude = 0;
-uint32_t lastPrintTime = 0;
+std::atomic<uint32_t> amplitude{0};
+
+void microphoneTask(void* parameter) {
+    while (true) {
+        if (microphoneReady && microphone.update()) {
+        amplitude.store(microphone.getAmplitude());
+        }
+        vTaskDelay(1);
+    }
+}
 
 void setup() {
     Serial.begin(115200);
@@ -52,35 +61,32 @@ void setup() {
 
     if (!microphoneReady) {
         Serial.println("Microphone init failed");
+    } else {
+        BaseType_t result = xTaskCreatePinnedToCore(
+            microphoneTask,
+            "Microphone",
+            8192, //8КБ оперативки
+            nullptr, // микрофон глобальный, указатель не надо
+            1, // приоритет задачи
+            nullptr, //это нам пока не надо, не плодим сущности
+            0); //номер ядра
+
+        if (result != pdPASS) {
+            Serial.println("Microphone task creation failed");
+        }
     }
 }
 
 void loop() {
-    if (microphoneReady && microphone.update()) {
-        amplitude = microphone.getAmplitude();
-    }
-
+    
     uint32_t now = millis();
 
-    if (lighting.update(amplitude, now)) {
+    if (lighting.update(amplitude.load(), now)) {
         output.render(renderer);
 
         // Отключаем неисправный светодиод
         output.getLeds()[5 * ledCount + 42] = CRGB::Black;
 
         FastLED.show();
-    }
-
-    if (now - lastPrintTime >= 250) {
-        Serial.print("Left: ");
-        Serial.print(microphone.getLeftAmplitude());
-
-        Serial.print(" Right: ");
-        Serial.print(microphone.getRightAmplitude());
-
-        Serial.print(" Max: ");
-        Serial.println(amplitude);
-
-        lastPrintTime = now;
     }
 }

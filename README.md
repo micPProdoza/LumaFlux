@@ -28,10 +28,12 @@ LumaFlux — интерактивная световая инсталляция,
 - Усиление яркости при пересечении волн.
 - Настраиваемая длина и скорость движения волн.
 - Собственная реализация кольцевого буфера.
+- Параллельная обработка звука и световых эффектов.
+- Потокобезопасный обмен данными между задачами.
 
 ### Аппаратная часть
 
-- Микроконтроллер ESP32.
+- Двухъядерный микроконтроллер ESP32.
 - 300 адресных светодиодов WS2812B.
 - Два цифровых I2S-микрофона.
 - Самодельная плата согласования логических уровней.
@@ -42,13 +44,14 @@ LumaFlux — интерактивная световая инсталляция,
 - C++
 - PlatformIO
 - Arduino Framework
+- FreeRTOS
 - FastLED 3.9.15
 
 ### Архитектура
 
 Прошивка имеет модульную архитектуру с разделением
 ответственности между обработкой звука, управлением
-анимацией, рендерингом и аппаратным уровнем.
+анимацией, рендерингом и выводом данных.
 
 | Модуль | Назначение |
 |---|---|
@@ -57,7 +60,34 @@ LumaFlux — интерактивная световая инсталляция,
 | WaveRenderer | Формирование профиля волн и накопление яркости |
 | WaveBuffer | Хранение данных и управление кольцевым буфером |
 | LedOutput | Подготовка цветовых данных для светодиодов |
-| LedDriver | Аппаратное управление светодиодами через FastLED |
+
+### Многозадачность
+
+Для повышения отзывчивости системы используется
+двухъядерная архитектура ESP32 и FreeRTOS.
+
+Обработка аудиосигнала и управление световой
+анимацией выполняются в независимых задачах.
+
+| Ядро | Задача | Назначение |
+|---|---|---|
+| Core 0 | microphoneTask | Чтение I2S и вычисление амплитуды |
+| Core 1 | loopTask | Генерация волн, рендеринг и вывод на светодиоды |
+
+Для обмена актуальным значением амплитуды
+между задачами используется атомарная переменная
+std::atomic<uint32_t>.
+
+Каждая задача работает со своими ресурсами,
+что позволяет избежать совместного доступа
+к кольцевому буферу и необходимости защищать
+его мьютексом.
+
+Разделение задач устраняет прямую зависимость
+обновления анимации от блокирующего чтения I2S.
+
+Предусмотрена обработка ошибок инициализации
+микрофонов и создания задачи FreeRTOS.
 
 ### Оптимизация
 
@@ -77,10 +107,23 @@ LumaFlux — интерактивная световая инсталляция,
 - RAM — 8,5%
 - Flash — 27,2%
 
+Динамическое потребление памяти задачами FreeRTOS
+не входит в показатели первоначальной сборки.
+
+### Тестирование
+
+Проект включает тесты компонентов рендеринга,
+кольцевого буфера и подготовки данных для вывода.
+
+Работа прошивки также проверяется непосредственно
+на аппаратной части инсталляции.
+
 ### Статус проекта
 
 Рабочая версия прошивки реализована, протестирована
 и используется в реальной коммерческой инсталляции.
+
+Проект находится в активной разработке.
 
 ### Дальнейшее развитие
 
@@ -89,6 +132,10 @@ LumaFlux — интерактивная световая инсталляция,
 - Адаптивное затухание яркости.
 - Дополнительная калибровка чувствительности
   микрофонов.
+- Выделение аппаратного управления светодиодами
+  в самостоятельный модуль LedDriver.
+- Измерение задержки реакции на звук.
+- Оптимизация потребления памяти задачами FreeRTOS.
 
 ---
 
@@ -118,10 +165,12 @@ illumination at wave intersections.
 - Enhanced brightness at wave intersections.
 - Configurable wave length and movement speed.
 - Custom circular buffer implementation.
+- Parallel audio processing and lighting control.
+- Thread-safe inter-task communication.
 
 ### Hardware
 
-- ESP32 microcontroller.
+- Dual-core ESP32 microcontroller.
 - 300 WS2812B addressable LEDs.
 - Two digital I2S microphones.
 - Custom-built logic level shifting circuit.
@@ -132,6 +181,7 @@ illumination at wave intersections.
 - C++
 - PlatformIO
 - Arduino Framework
+- FreeRTOS
 - FastLED 3.9.15
 
 ### Architecture
@@ -139,7 +189,7 @@ illumination at wave intersections.
 The firmware follows a modular architecture
 with separation of responsibilities between
 audio processing, animation control, rendering
-and hardware-level operations.
+and LED data output.
 
 | Module | Responsibility |
 |---|---|
@@ -148,7 +198,32 @@ and hardware-level operations.
 | WaveRenderer | Wave profile generation and brightness accumulation |
 | WaveBuffer | Circular buffer storage and management |
 | LedOutput | LED color data preparation |
-| LedDriver | Hardware-level LED control via FastLED |
+
+### Multitasking
+
+The system utilizes the ESP32 dual-core architecture
+and FreeRTOS to improve responsiveness.
+
+Audio processing and lighting animation
+are executed in independent tasks.
+
+| Core | Task | Responsibility |
+|---|---|---|
+| Core 0 | microphoneTask | I2S audio acquisition and amplitude calculation |
+| Core 1 | loopTask | Wave generation, rendering and LED output |
+
+A std::atomic<uint32_t> variable provides thread-safe
+exchange of the latest amplitude value between tasks.
+
+Each task operates on its own resources, avoiding
+shared access to the circular buffer and eliminating
+the need for a mutex to protect it.
+
+Task separation eliminates the direct dependency
+of animation updates on blocking I2S reads.
+
+Error handling is implemented for microphone
+initialization and FreeRTOS task creation.
 
 ### Optimization
 
@@ -168,14 +243,31 @@ Initial firmware resource usage:
 - RAM — 8.5%
 - Flash — 27.2%
 
+Dynamic memory consumption by FreeRTOS tasks
+is not included in the initial build statistics.
+
+### Testing
+
+The project includes tests for rendering components,
+circular buffer operations and LED data preparation.
+
+The firmware is also tested directly on the
+physical installation hardware.
+
 ### Project Status
 
 A functional firmware version has been implemented,
 tested and deployed in a real-world commercial
 lighting installation.
 
+The project is under active development.
+
 ### Future Improvements
 
 - Audio-dependent wave movement speed.
 - Adaptive brightness decay.
 - Further microphone sensitivity calibration.
+- Separation of hardware-level LED control
+  into a dedicated LedDriver module.
+- Audio-to-light response latency measurement.
+- FreeRTOS task memory usage optimization.
