@@ -27,11 +27,20 @@ uint32_t LightingController::calculateInterval(uint32_t amplitude) const {
     minWaveInterval + (maxWaveInterval - minWaveInterval) * k * k * k * k * k * k * k);
 }
 
+uint32_t LightingController::calculateShiftInterval(uint32_t amplitude) const {
+    if (maxAmplitude == 0) {
+        return minShiftInterval;
+    }
+    float x = static_cast<float>(std::min(amplitude, maxAmplitude)) / maxAmplitude;
+    return static_cast<uint32_t>(minShiftInterval + (maxShiftInterval - minShiftInterval) * x);
+}
+
 bool LightingController::update(uint32_t amplitude, uint32_t now) {
     bool changed = false;
     //чувствительность
     amplitude = amplitude > 190000 ? amplitude - 190000 : 0;
     waveInterval = calculateInterval(amplitude);
+    shiftInterval = calculateShiftInterval(amplitude);
 
     if (now - lastShiftTime >= shiftInterval) {
         renderer.shift();
